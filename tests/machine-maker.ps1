@@ -7,6 +7,40 @@ $assembly = [Reflection.Assembly]::LoadFrom($dll)
 if ($assembly.Location -ne $dll) { throw 'Use a fresh pwsh process for each MachineMaker version.' }
 $osdReader = $assembly.GetType('Assets.Scripts.Model.OSD.OSDReader', $true)
 $examples = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\examples')).Path
+function Test-MachineSnaps([string]$Name, [int]$Points, [int]$Lines, [int]$Arcs, [double]$Radius, [bool]$Closed) {
+    $path = Join-Path $examples "Snaps\$Name-snaps.osd"
+    $mesh = $osdReader::Read($path, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $counts = @{ SnapPoint = 0; SnapLine = 0; SnapArc = 0 }
+    foreach ($snap in $mesh.SnapObjects) {
+        $type = $snap.GetType().Name
+        if (-not $counts.ContainsKey($type)) { throw "Unexpected snap type $type" }
+        $counts[$type]++
+        $n = $snap.Normal
+        $squared = $n.x*$n.x + $n.y*$n.y + $n.z*$n.z
+        if (-not ([Math]::Abs($squared-1) -lt 1e-5)) { throw "Bad normal in $Name" }
+        if ($type -eq 'SnapArc') {
+            $p = $snap.Center
+            $x, $y, $z = if ($Version -eq 19) { $p.y; $p.z; -$p.x } else { $p.x; $p.y; $p.z }
+            $cx, $cy, $bottom, $top = if ($Closed) { -2; 16; 3; 15 } else { 0; 0; 0; 8 }
+            if ([Math]::Abs($snap.Radius-$Radius) -gt 1e-5 -or
+                [Math]::Abs($x-$cx) -gt 1e-5 -or [Math]::Abs($y-$cy) -gt 1e-5 -or
+                [Math]::Min([Math]::Abs($z-$bottom),[Math]::Abs($z-$top)) -gt 1e-5) {
+                throw "Bad arc geometry in $Name"
+            }
+            $a, $b = $snap.Start, $snap.End
+            $gap = [Math]::Abs($a.x-$b.x) + [Math]::Abs($a.y-$b.y) + [Math]::Abs($a.z-$b.z)
+            if (($gap -lt 1e-5) -ne $Closed) { throw "Bad arc endpoints in $Name" }
+        }
+    }
+    if ($counts.SnapPoint -ne $Points -or $counts.SnapLine -ne $Lines -or $counts.SnapArc -ne $Arcs) {
+        throw "Unexpected snaps in $Name $(ConvertTo-Json -Compress $counts)"
+    }
+    "PASS | MM $Version | $Name | $Points points, $Lines directed lines, $Arcs arcs"
+}
+Test-MachineSnaps 'Cube' 6 24 0 0 $false
+Test-MachineSnaps 'Bracket' 8 36 2 4 $true
+Test-MachineSnaps 'HalfCylinder' 3 6 4 10 $false
+
 function Test-OsdFile([string]$Path, [int]$Triangles, [int]$Edges, [double[]]$Bounds) {
     $mesh = $osdReader::Read($Path, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
     if ($mesh.OGLVersion -ne 2 -or $mesh.Vertices.Count -ne 3*$Triangles -or

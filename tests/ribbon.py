@@ -103,6 +103,7 @@ def verify(work):
             click("menu:Экспорт набора OSD")
             form = wait_for("plugin_dialog:cancel")
             assert "plugin_dialog:field:component" in form
+            assert "plugin_dialog:field:snaps" in form
             assert not any("plugin_dialog:field:"+key in form
                            for key in ("machine_name","x_component","mcs","combine"))
             click("plugin_dialog:cancel")

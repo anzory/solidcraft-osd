@@ -53,6 +53,34 @@ class Osd:
         expect(b'\x05\x01')
         self.colors, self.triangles, self.lines = [], [], []
         self.groups = []
+        self.snap_points, self.snap_lines, self.snap_arcs = [], [], []
+        snap_formats = {8: ('6d', self.snap_points), 9: ('9d', self.snap_lines),
+                        10: ('13d', self.snap_arcs)}
+
+        def read_snaps(records, collect=False):
+            while index < len(data) and data[index] in snap_formats:
+                start = index
+                tag, = read('B')
+                fmt, entries = snap_formats[tag]
+                values = read(fmt)
+                assert all(map(math.isfinite, values)), (start, tag)
+                direction = values[6:9] if tag == 9 else values[3:6]
+                assert math.isclose(math.hypot(*direction), 1, rel_tol=1e-6), (start, tag)
+                if tag == 9:
+                    assert values[:3] != values[3:6], (start, tag)
+                if tag == 10:
+                    radius = values[6]
+                    assert radius > 0, (start, tag)
+                    for endpoint in (values[7:10], values[10:13]):
+                        offset = sub(endpoint, values[:3])
+                        length = math.hypot(*offset)
+                        assert length > 0 and math.isclose(length, radius, rel_tol=1e-6), (start, tag)
+                        assert abs(dot(tuple(v/length for v in offset), direction)) <= 1e-6, (start, tag)
+                records[data[start:index]] += 1
+                if collect:
+                    entries.append(values)
+
+        fill_snaps, outline_snaps = Counter(), Counter()
         while data[index] == 4:
             self.colors.append(vector(4))
             assert all(0 <= c <= 1 for c in self.colors[-1])
@@ -70,15 +98,21 @@ class Osd:
             expect(b'\x01')
             assert len(self.triangles) > count
             self.groups.append(self.triangles[count:])
+            read_snaps(fill_snaps, collect=True)
         expect(b'\x05\x00')
         vector(4)
+        if index < len(data) and data[index] in snap_formats:
+            read_snaps(outline_snaps)
+            assert index == len(data), 'Snap records precede outline primitives'
         while index < len(data):
             assert read('Bi') == (0, 3)
             a, b = vector(3), vector(3)
             assert a != b
             self.lines.append((a, b))
             expect(b'\x01')
+            read_snaps(outline_snaps)
         assert index == len(data)
+        assert fill_snaps == outline_snaps, 'Snap records differ between passes'
         self.vertices = {v for tri in self.triangles for v in tri}
         actual = tuple(fn(axis) for fn in (min, max) for axis in zip(*self.vertices))
         assert actual == self.bounds, (actual, self.bounds)
