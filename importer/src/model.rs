@@ -1,4 +1,7 @@
-use crate::decode::Model;
+use crate::{
+    decode::Model,
+    snap::{SNAP_LIMIT, SavedSnaps, Snap, fingerprint},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -36,6 +39,17 @@ pub struct Part {
 // model.mesh transfers one body at a time. Partition by contiguous triangles
 // so the exporter can restore their exact order and omit artificial seam lines.
 impl Part {
+    fn fingerprint(&self) -> String {
+        let positions = self.positions.as_chunks::<3>().0;
+        fingerprint(
+            self.triangles
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.map(|i| positions[i as usize])),
+        )
+    }
+
     fn partition(self, out: &mut Vec<Part>) -> bool {
         const MAX_POINTS: usize = 8192;
         const MAX_FACES: usize = 16_384;
@@ -91,6 +105,11 @@ pub struct Design {
     pub colors: usize,
     pub skipped: usize,
     pub triangles: usize,
+    pub snaps_read: usize,
+    pub arcs_adjusted: usize,
+    pub snaps: Vec<Snap>,
+    snap_groups: Vec<usize>,
+    chunk_counts: Vec<usize>,
 }
 
 // An OpenGL draw call can describe a single face, a strip or a complete body.
@@ -164,13 +183,20 @@ impl Design {
             colors: m.colors,
             skipped: m.skipped,
             triangles,
+            snaps_read: m.snaps_read,
+            arcs_adjusted: m.arcs_adjusted,
+            snaps: m.snaps,
+            snap_groups: m.snap_groups,
+            chunk_counts: Vec::new(),
         }
     }
 
     pub fn prepare_export(&mut self) {
         let original = std::mem::take(&mut self.parts);
         for part in original {
+            let start = self.parts.len();
             self.partitioned |= part.partition(&mut self.parts);
+            self.chunk_counts.push(self.parts.len() - start);
         }
     }
 
@@ -230,6 +256,72 @@ impl Design {
     }
 }
 
+pub struct SnapSource<'a> {
+    part: &'a Part,
+    pub records: &'a [Snap],
+    chunk: bool,
+}
+
+pub fn snap_sources<'a>(models: &[(&'a Design, bool)]) -> BTreeMap<&'a str, SnapSource<'a>> {
+    let mut sources = BTreeMap::new();
+    let mut count = 0;
+    for &(model, convert) in models {
+        if convert || model.snaps.is_empty() {
+            continue;
+        }
+        let groups = if model.partitioned {
+            model.chunk_counts.len()
+        } else {
+            model.parts.len()
+        };
+        // A multi-body stream can only be split unambiguously when each
+        // closed triangle group is followed by its own selection records.
+        if groups > 1
+            && (model.snap_groups.len() != model.snaps.len()
+                || !model
+                    .snap_groups
+                    .chunk_by(|a, b| a == b)
+                    .map(|g| g[0])
+                    .eq(1..=groups))
+        {
+            continue;
+        }
+        count += model.snaps.len();
+        if count > SNAP_LIMIT {
+            return BTreeMap::new();
+        }
+        let mut start = 0;
+        let mut parts = model.parts.iter();
+        for i in 0..groups {
+            let end = if groups == 1 {
+                model.snaps.len()
+            } else {
+                model.snap_groups.partition_point(|&g| g <= i + 1)
+            };
+            // The first chunk stores the group's records. All other chunks
+            // must still match their own geometry before these can be reused.
+            let count = model.chunk_counts.get(i).copied().unwrap_or(1);
+            for (j, part) in parts.by_ref().take(count).enumerate() {
+                let records = if j == 0 {
+                    &model.snaps[start..end]
+                } else {
+                    &[]
+                };
+                sources.insert(
+                    part.name.as_str(),
+                    SnapSource {
+                        part,
+                        records,
+                        chunk: count > 1,
+                    },
+                );
+            }
+            start = end;
+        }
+    }
+    sources
+}
+
 // A source OSD is the unit of exchange. Its groups may produce multiple solids,
 // but must remain in one component when the user saves and reopens the assembly.
 pub fn document(
@@ -259,6 +351,10 @@ pub fn document(
         Convert(Value),
     }
     #[derive(Serialize)]
+    struct Metadata<'a> {
+        solidcraft_osd_snaps: BTreeMap<&'a str, SavedSnaps>,
+    }
+    #[derive(Serialize)]
     struct Document<'a> {
         format: &'static str,
         name: &'a str,
@@ -270,6 +366,8 @@ pub fn document(
         occurrences: Vec<Value>,
         next_component_color_index: usize,
         appearances: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        metadata: Option<Metadata<'a>>,
     }
     let mut features = Vec::new();
     let mut appearances = BTreeMap::new();
@@ -320,6 +418,31 @@ pub fn document(
             }
         }
     }
+    let solidcraft_osd_snaps: BTreeMap<_, _> = snap_sources(models)
+        .into_iter()
+        .map(
+            |(
+                name,
+                SnapSource {
+                    part,
+                    records,
+                    chunk,
+                },
+            )| {
+                (
+                    name,
+                    SavedSnaps {
+                        fingerprint: part.fingerprint(),
+                        records: records.to_vec(),
+                        chunk,
+                    },
+                )
+            },
+        )
+        .collect();
+    let metadata = (!solidcraft_osd_snaps.is_empty()).then_some(Metadata {
+        solidcraft_osd_snaps,
+    });
     serde_json::to_writer(
         writer,
         &Document {
@@ -333,6 +456,7 @@ pub fn document(
             components,
             occurrences,
             appearances: json!({"bodies":appearances}),
+            metadata,
         },
     )
     .map_err(|e| e.to_string())
@@ -341,6 +465,59 @@ pub fn document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn source(file: &str, count: usize) -> Design {
+        Design::from_model(
+            file,
+            Model {
+                positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                triangles: vec![[2, 0, 1]],
+                snaps_read: count,
+                snaps: vec![Snap::Point([0., 0., 0.], [0., 0., 1.]); count],
+                ..Model::default()
+            },
+            false,
+        )
+    }
+
+    #[test]
+    fn metadata_preserves_original_mesh_snaps_and_hashes_triangle_order() {
+        let mut design = source("Body.osd", 1);
+        design.prepare_export();
+        let opts = Options::default();
+        let read = |design: &Design, convert| {
+            serde_json::from_slice::<Value>(&design.bytes(convert, &opts).unwrap()).unwrap()
+        };
+        let doc = read(&design, false);
+        let saved: SavedSnaps =
+            serde_json::from_value(doc["metadata"]["solidcraft_osd_snaps"]["Body"].clone())
+                .unwrap();
+        assert_eq!(design.snaps_read, 1);
+        assert_eq!(design.arcs_adjusted, 0);
+        assert_eq!(saved.records, design.snaps);
+        assert_eq!(
+            saved.fingerprint,
+            fingerprint([[[0., 1., 0.], [0., 0., 0.], [1., 0., 0.]]].into_iter())
+        );
+        assert!(read(&design, true).get("metadata").is_none());
+        assert!(!saved.chunk);
+        design.parts.push(Part {
+            name: "Second".into(),
+            positions: Vec::new(),
+            triangles: Vec::new(),
+        });
+        assert!(read(&design, false).get("metadata").is_none());
+    }
+
+    #[test]
+    fn document_limit_drops_complete_snap_sets() {
+        let first = source("First.osd", SNAP_LIMIT);
+        let second = source("Second.osd", 1);
+        assert_eq!(snap_sources(&[(&first, false)]).len(), 1);
+        assert!(snap_sources(&[(&first, false), (&second, false)]).is_empty());
+        assert_eq!(snap_sources(&[(&first, true), (&second, false)]).len(), 1);
+    }
+
     #[test]
     fn partition_preserves_order_and_winding() {
         let n = 18_000;

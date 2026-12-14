@@ -1,6 +1,6 @@
 use crate::{
     archive::Archive,
-    osd::{self, Mesh},
+    osd::{self, Mesh, Selection},
     scene::{BodyPlan, Options, Placement, osd_stem},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,6 +13,7 @@ pub struct Batch<'a> {
     sources: BTreeMap<usize, Source<'a>>,
     pub files: usize,
     pub skipped: usize,
+    pub snaps: [usize; 3],
 }
 
 struct Source<'a> {
@@ -76,6 +77,7 @@ impl<'a> Batch<'a> {
             sources: assigned,
             files: 0,
             skipped: 0,
+            snaps: [0; 3],
         }
     }
 
@@ -102,11 +104,19 @@ impl<'a> Batch<'a> {
     }
 
     fn write(&mut self, name: &str, meshes: &[Mesh], options: &Options) -> Result<(), String> {
-        let out = osd::encode(meshes, options.signature == "The CAM", options.edge_angle)
-            .map_err(|e| format!("Файл «{name}». {e}"))?;
+        let out = osd::encode(
+            meshes,
+            options.signature == "The CAM",
+            options.edge_angle,
+            options.snaps,
+        )
+        .map_err(|e| format!("Файл «{name}». {e}"))?;
         self.archive.add(name, &out.bytes)?;
         self.files += 1;
         self.skipped += out.skipped;
+        for (total, n) in self.snaps.iter_mut().zip(out.snaps) {
+            *total += n;
+        }
         Ok(())
     }
 
@@ -200,6 +210,10 @@ fn chunk_name(name: &str) -> Option<(&str, usize, usize)> {
 
 fn stitch(mut meshes: impl Iterator<Item = Mesh>) -> Result<Mesh, String> {
     let mut joined = meshes.next().unwrap();
+    joined.snaps = match joined.snaps {
+        Selection::Chunk(records) if !records.is_empty() => Selection::Ready(records),
+        _ => Selection::Derive,
+    };
     let mut lookup = HashMap::new();
     let mut remap = Vec::new();
     lookup
@@ -224,6 +238,9 @@ fn stitch(mut meshes: impl Iterator<Item = Mesh>) -> Result<Mesh, String> {
     remap_triangles(&mut joined.triangles, &remap)?;
 
     for mesh in meshes {
+        if !matches!(mesh.snaps, Selection::Chunk(ref records) if records.is_empty()) {
+            joined.snaps = Selection::Derive;
+        }
         remap.clear();
         remap
             .try_reserve(mesh.positions.len())
@@ -350,6 +367,7 @@ mod tests {
 
     fn half(points: [[f64; 3]; 3]) -> Mesh {
         Mesh {
+            snaps: Selection::Derive,
             positions: points.to_vec(),
             triangles: vec![[0, 1, 2]],
             color: [0.; 3],
@@ -362,6 +380,27 @@ mod tests {
             instance,
             source_file,
         }
+    }
+
+    #[test]
+    fn saved_snaps_require_every_chunk_to_match() {
+        use crate::snap::Snap;
+        let piece = |snaps| Mesh {
+            snaps,
+            ..half([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.]])
+        };
+        let first = || piece(Selection::Chunk(vec![Snap::Point([0.; 3], [0., 0., 1.])]));
+        let joined = |second| stitch([first(), piece(second)].into_iter()).unwrap();
+        assert!(
+            matches!(joined(Selection::Chunk(vec![])).snaps, Selection::Ready(r) if r.len() == 1)
+        );
+        assert!(matches!(joined(Selection::Derive).snaps, Selection::Derive));
+        assert!(matches!(
+            joined(Selection::Ready(vec![])).snaps,
+            Selection::Derive
+        ));
+        let partial = osd::encode(&[first()], false, 30., true).unwrap();
+        assert_eq!(partial.snaps, [1, 3, 0]);
     }
 
     #[test]
@@ -387,7 +426,7 @@ mod tests {
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].positions.len(), 4);
         assert_eq!(meshes[0].triangles, [[0, 1, 2], [0, 2, 3]]);
-        let out = osd::encode(&meshes, false, 30.).unwrap();
+        let out = osd::encode(&meshes, false, 30., true).unwrap();
         assert_eq!((out.triangles, out.edges), (2, 4));
     }
 
@@ -421,7 +460,7 @@ mod tests {
         }
         let meshes = meshes.finish().unwrap();
         assert_eq!(meshes.len(), 9);
-        let out = osd::encode(&meshes, false, 30.).unwrap();
+        let out = osd::encode(&meshes, false, 30., true).unwrap();
         assert_eq!((out.triangles, out.edges), (9, 27));
     }
 
@@ -459,6 +498,7 @@ mod tests {
             let origin = if body.name == "detail B" { 10. } else { 0. };
             for placement in &body.placements {
                 let mesh = Mesh {
+                    snaps: Selection::Derive,
                     positions: [[origin, 0., 0.], [origin + 1., 0., 0.], [origin, 1., 0.]]
                         .map(|p| place(&placement.matrix, p))
                         .to_vec(),

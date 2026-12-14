@@ -1,6 +1,6 @@
 use crate::{
     decode,
-    model::{Design, Options, document},
+    model::{Design, Options, document, snap_sources},
     set,
 };
 use serde_json::{Value, json};
@@ -130,7 +130,6 @@ impl Guest for Importer {
         let mut bodies = 0;
         let mut skipped = 0;
         let mut colors = 0;
-        let mut details = Vec::new();
         for (index, model) in models.iter().enumerate() {
             running()?;
             control::progress(
@@ -153,7 +152,6 @@ impl Guest for Importer {
             skipped += model.skipped;
             colors += model.colors;
             prepared.push((model, solid));
-            details.push(json!({"file":model.file,"bodies":model.parts.len(),"solid":solid,"triangles":model.triangles}));
             if solid && opts.repair {
                 items.push(json!({"severity":"info","code":"mesh_repair","subject":model.file,
                 "title":"Включено исправление сетки","message":"Проверьте отверстия и границы. Восстановление могло изменить геометрию."}));
@@ -170,6 +168,35 @@ impl Guest for Importer {
             if model.skipped > 0 {
                 items.push(json!({"severity":"info","code":"degenerate","subject":model.file,
                 "title":"Вырожденные треугольники","message":format!("Пропущено треугольников нулевой площади — {}.",model.skipped)}));
+            }
+        }
+        let snap_sources = snap_sources(&prepared);
+        let mut details = Vec::new();
+        for &(model, solid) in &prepared {
+            let saved: usize = model
+                .parts
+                .iter()
+                .filter_map(|part| snap_sources.get(part.name.as_str()))
+                .map(|source| source.records.len())
+                .sum();
+            details.push(
+                json!({"file":model.file,"bodies":model.parts.len(),"solid":solid,
+                "triangles":model.triangles,"snaps_read":model.snaps_read,"snaps_saved":saved,
+                "arcs_adjusted":if saved > 0 { model.arcs_adjusted } else { 0 }}),
+            );
+            if saved > 0 && model.arcs_adjusted > 0 {
+                items.push(json!({"severity":"info","code":"osd_arc_rounding","subject":model.file,
+                    "title":"Уточнены концы дуг привязки",
+                    "message":format!("Для {} дуг концы спроецированы на окружность в пределах 0,003 мм. Сетка сохранена без этой поправки.",model.arcs_adjusted)}));
+            }
+            if solid && model.snaps_read > 0 {
+                items.push(json!({"severity":"info","code":"cad_snaps_regenerated","subject":model.file,
+                    "title":"Привязки твёрдого тела",
+                    "message":"При включённой опции «Привязки MachineMaker» экспортёр построит привязки по текущей геометрии твёрдого тела."}));
+            } else if saved < model.snaps_read {
+                items.push(json!({"severity":"degraded","code":"osd_snaps_lost","subject":model.file,
+                    "title":"Потеря исходных привязок OSD",
+                    "message":format!("Из {} прочитанных привязок в документ сохранено {}.",model.snaps_read,saved)}));
             }
         }
         let count = models.len();

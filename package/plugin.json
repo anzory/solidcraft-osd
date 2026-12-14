@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-osd",
   "name": "Экспорт OSD",
-  "version": "0.4.0",
-  "description": "Экспорт одиночных моделей и наборов OSD 2.00 с сохранением раздельных файлов.",
+  "version": "0.5.0",
+  "description": "Экспорт моделей и наборов OSD 2.00 с привязками MachineMaker.",
   "capabilities": [
     "formats@0.2"
   ],
@@ -10,7 +10,10 @@
     "module": "solidcraft-osd.wasm",
     "commands": [
       "component.list",
-      "model.mesh"
+      "model.mesh",
+      "model.faces",
+      "model.edges",
+      "document.inspect"
     ],
     "entries": [
       {
@@ -49,6 +52,12 @@
               "minimum": 0.001,
               "maximum": 1000,
               "default": 0.05
+            },
+            "snaps": {
+              "type": "boolean",
+              "title": "Привязки MachineMaker",
+              "description": "Добавить точки плоских граней, отрезки, дуги и окружности. Для сетки без исходных привязок доступны точки и отрезки. Отключите для выгрузки только геометрии и контуров.",
+              "default": true
             },
             "edge_angle": {
               "type": "number",
@@ -114,6 +123,12 @@
               "minimum": 0.001,
               "maximum": 1000,
               "default": 0.05
+            },
+            "snaps": {
+              "type": "boolean",
+              "title": "Привязки MachineMaker",
+              "description": "Добавить точки плоских граней, отрезки, дуги и окружности. Для сетки без исходных привязок доступны точки и отрезки. Отключите для выгрузки только геометрии и контуров.",
+              "default": true
             },
             "edge_angle": {
               "type": "number",

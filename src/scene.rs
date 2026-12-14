@@ -8,6 +8,7 @@ pub struct Options {
     pub body: String,
     pub local: bool,
     pub combine: bool,
+    pub snaps: bool,
     pub tolerance: f64,
     pub edge_angle: f64,
     pub signature: String,
@@ -21,6 +22,7 @@ impl Default for Options {
             body: String::new(),
             local: false,
             combine: false,
+            snaps: true,
             tolerance: 0.05,
             edge_angle: 30.0,
             signature: "SprutCAM".into(),
@@ -103,6 +105,22 @@ pub struct Placement<'a> {
 }
 
 impl Scene {
+    // model.faces and model.edges report the first occurrence in world space,
+    // including when the export filter requests component-local coordinates.
+    pub fn first_world(&self, mut owner: u64) -> Option<Matrix> {
+        let mut world = IDENTITY;
+        for _ in 0..self.components.len() {
+            if owner == 0 {
+                return Some(world);
+            }
+            let component = self.components.iter().find(|c| c.id == owner)?;
+            let first = component.occurrences.first()?;
+            world = product(first.transform.unwrap_or(IDENTITY), world);
+            owner = first.parent;
+        }
+        None
+    }
+
     // Visit each occurrence path. A reused component needs just one model.mesh call per
     // body, but the result is placed once for every path from the assembly root.
     pub fn plan(&self, options: &Options) -> Result<Vec<BodyPlan<'_>>, String> {
@@ -243,6 +261,10 @@ mod tests {
     #[test]
     fn nested_and_repeated() {
         let scene = scene();
+        assert_eq!(
+            place(&scene.first_world(2).unwrap(), [0.; 3]),
+            [6., 23., 30.]
+        );
         let plan = scene.plan(&Options::default()).unwrap();
         assert_eq!(plan.len(), 2);
         let b = &plan[1];

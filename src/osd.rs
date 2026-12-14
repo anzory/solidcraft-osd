@@ -1,7 +1,20 @@
+use crate::{
+    mesh_snaps,
+    snap::{Snap, cross as cross_product, dot},
+};
+
+pub enum Selection {
+    Derive,
+    Ready(Vec<Snap>),
+    // Only usable once a whole set of verified chunks is reassembled.
+    Chunk(Vec<Snap>),
+}
+
 pub struct Mesh {
     pub positions: Vec<[f64; 3]>,
     pub triangles: Vec<[u32; 3]>,
     pub color: [f32; 3],
+    pub snaps: Selection,
 }
 
 #[derive(Debug)]
@@ -10,11 +23,17 @@ pub struct Encoded {
     pub triangles: usize,
     pub edges: usize,
     pub skipped: usize,
+    pub snaps: [usize; 3],
     pub min: [f64; 3],
     pub max: [f64; 3],
 }
 
-pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Encoded, String> {
+pub fn encode(
+    meshes: &[Mesh],
+    the_cam: bool,
+    edge_angle_deg: f64,
+    make_snaps: bool,
+) -> Result<Encoded, String> {
     if !edge_angle_deg.is_finite() || !(0.0..=180.0).contains(&edge_angle_deg) {
         return Err("Угол выделения рёбер должен быть от 0 до 180°".into());
     }
@@ -42,6 +61,9 @@ pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Enc
     let mut triangle_count = 0;
     let mut skipped = 0usize;
     let mut lines = Vec::new();
+    let mut snap_ranges = Vec::new();
+    let mut snaps = [0; 3];
+    reserve(&mut snap_ranges, meshes.len())?;
     let angle = edge_angle_deg.to_radians();
     bytes.extend([5, 1]);
 
@@ -110,6 +132,15 @@ pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Enc
                 lines.push([positions[index(u)], positions[index(v)]]);
             }
         }
+        let derived;
+        let records = if !make_snaps {
+            &[][..]
+        } else if let Selection::Ready(records) = &mesh.snaps {
+            records.as_slice()
+        } else {
+            derived = mesh_snaps::from_mesh(&positions, &faces, &edge_faces, angle)?;
+            derived.as_slice()
+        };
         // Release edge incidence before allocating the large output buffer.
         // Include pending line records to avoid doubling its capacity at the end.
         drop(edge_faces);
@@ -128,6 +159,15 @@ pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Enc
             }
         }
         bytes.push(1);
+        let start = bytes.len();
+        for &record in records {
+            if !record.valid() {
+                return Err(error("Некорректная геометрия привязки MachineMaker"));
+            }
+            let code = write_snap(&mut bytes, record)?;
+            snaps[usize::from(code - 8)] += 1;
+        }
+        snap_ranges.push(start..bytes.len());
         triangle_count += faces.len();
     }
 
@@ -141,6 +181,12 @@ pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Enc
         vector(&mut bytes, 3, b);
         bytes.push(1);
     }
+    // The two passes carry byte-identical picking data. Keep one triangle
+    // primitive per body so importing a multi-body OSD preserves the split.
+    reserve(&mut bytes, snap_ranges.iter().map(|r| r.len()).sum())?;
+    for range in snap_ranges {
+        bytes.extend_from_within(range);
+    }
     for (i, v) in min.into_iter().chain(max).enumerate() {
         let start = 106 + i * 8;
         bytes[start..start + 8].copy_from_slice(&v.to_le_bytes());
@@ -151,9 +197,44 @@ pub fn encode(meshes: &[Mesh], the_cam: bool, edge_angle_deg: f64) -> Result<Enc
         triangles: triangle_count,
         edges: edge_count,
         skipped,
+        snaps,
         min,
         max,
     })
+}
+
+fn write_snap(bytes: &mut Vec<u8>, record: Snap) -> Result<u8, String> {
+    let (tag, len) = match record {
+        Snap::Point(..) => (8, 49),
+        Snap::Line(..) => (9, 73),
+        Snap::Arc(..) => (10, 105),
+    };
+    reserve(bytes, len)?;
+    bytes.push(tag);
+    let mut write = |v: &[f64]| {
+        for x in v {
+            bytes.extend(x.to_le_bytes());
+        }
+    };
+    match record {
+        Snap::Point(p, n) => {
+            write(&p);
+            write(&n);
+        }
+        Snap::Line(a, b, n) => {
+            write(&a);
+            write(&b);
+            write(&n);
+        }
+        Snap::Arc(c, n, r, a, b) => {
+            write(&c);
+            write(&n);
+            write(&[r]);
+            write(&a);
+            write(&b);
+        }
+    }
+    Ok(tag)
 }
 
 fn reserve<T>(output: &mut Vec<T>, count: usize) -> Result<(), String> {
@@ -187,19 +268,11 @@ fn vector(bytes: &mut Vec<u8>, opcode: u8, xyz: [f32; 3]) {
     }
 }
 
-fn cross_product(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn crease(edge: &[(u32, u32, usize)], faces: &[([u32; 3], [f64; 3])], threshold: f64) -> bool {
+pub(crate) fn crease(
+    edge: &[(u32, u32, usize)],
+    faces: &[([u32; 3], [f64; 3])],
+    threshold: f64,
+) -> bool {
     let normal = |i: usize| faces[edge[i].2].1;
     let first = normal(0);
     if edge.iter().all(|&(_, _, i)| faces[i].1 == first) {
@@ -228,6 +301,7 @@ mod tests {
 
     fn triangle() -> Mesh {
         Mesh {
+            snaps: Selection::Derive,
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             triangles: vec![[0, 1, 2]],
             color: [0.25, 0.5, 0.75],
@@ -236,6 +310,7 @@ mod tests {
 
     fn cube() -> Mesh {
         Mesh {
+            snaps: Selection::Derive,
             positions: vec![
                 [0.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
@@ -267,22 +342,26 @@ mod tests {
     #[test]
     fn cube_contains_only_feature_edges() {
         let body = cube();
-        let osd = encode(std::slice::from_ref(&body), false, 90.0).unwrap();
+        let osd = encode(std::slice::from_ref(&body), false, 90.0, true).unwrap();
         assert_eq!((osd.triangles, osd.edges, osd.skipped), (12, 12, 0));
         assert_eq!(osd.min, [0.0; 3]);
         assert_eq!(osd.max, [1.0; 3]);
-        assert_eq!(osd.bytes, encode(&[cube()], false, 0.0).unwrap().bytes);
-        assert_eq!(encode(&[cube()], false, 90.01).unwrap().edges, 0);
+        assert_eq!(
+            osd.bytes,
+            encode(&[cube()], false, 0.0, true).unwrap().bytes
+        );
+        assert_eq!(encode(&[cube()], false, 90.01, true).unwrap().edges, 0);
         assert_eq!(
             &osd.bytes[0..44],
             b"+SprutCAM: OpenGL stream file (version 2.00)"
         );
-        assert_eq!(osd.bytes.len(), 299 + 2 + 19 + 78 * 12 + 15 + 32 * 12);
+        assert_eq!(osd.snaps, [6, 24, 0]);
+        assert_eq!(osd.bytes.len(), 1655 + 2 * (6 * 49 + 24 * 73));
     }
 
     #[test]
     fn stream_header_and_each_normal_match_the_format() {
-        let osd = encode(&[triangle()], true, 30.0).unwrap();
+        let osd = encode(&[triangle()], true, 30.0, false).unwrap();
         let bytes = &osd.bytes;
         assert_eq!(
             &bytes[..44],
@@ -328,30 +407,30 @@ mod tests {
         body.positions
             .extend([[100.0; 3], [1.000_000_02, 0.0, 0.0]]);
         body.triangles.push([1, 4, 3]);
-        let osd = encode(&[body], false, 30.0).unwrap();
+        let osd = encode(&[body], false, 30.0, true).unwrap();
         assert_eq!((osd.triangles, osd.edges, osd.skipped), (1, 3, 1));
         assert_eq!(osd.max, [1.0, 1.0, 0.0]);
     }
 
     #[test]
     fn invalid_inputs_return_errors() {
-        assert!(encode(&[], false, 30.0).is_err());
+        assert!(encode(&[], false, 30.0, true).is_err());
         for angle in [f64::NAN, f64::INFINITY, -1.0, 181.0] {
-            assert!(encode(&[triangle()], false, angle).is_err());
+            assert!(encode(&[triangle()], false, angle, true).is_err());
         }
         let mut body = triangle();
         body.triangles[0][0] = 3;
-        assert!(encode(&[body], false, 30.0).is_err());
+        assert!(encode(&[body], false, 30.0, true).is_err());
         let mut body = triangle();
         body.triangles[0][0] = 1;
-        assert!(encode(&[triangle(), body], false, 30.0).is_err());
+        assert!(encode(&[triangle(), body], false, 30.0, true).is_err());
         for invalid in [f64::NAN, f64::INFINITY, f64::MAX] {
             let mut body = triangle();
             body.positions[0][0] = invalid;
-            assert!(encode(&[body], false, 30.0).is_err());
+            assert!(encode(&[body], false, 30.0, true).is_err());
         }
         let mut body = triangle();
         body.color[0] = f32::NAN;
-        assert!(encode(&[body], false, 30.0).is_err());
+        assert!(encode(&[body], false, 30.0, true).is_err());
     }
 }

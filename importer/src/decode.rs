@@ -1,3 +1,4 @@
+use crate::snap::{SNAP_LIMIT, Snap, V, dot, norm, sub, unit};
 use std::collections::HashMap;
 
 pub const FILE_LIMIT: usize = 128 * 1024 * 1024;
@@ -15,6 +16,86 @@ pub struct Model {
     pub colors: usize,
     pub skipped: usize,
     pub groups: Vec<usize>,
+    pub snaps_read: usize,
+    pub arcs_adjusted: usize,
+    pub snaps: Vec<Snap>,
+    pub snap_groups: Vec<usize>,
+}
+
+#[derive(Default)]
+struct SnapPass {
+    count: usize,
+    adjusted: usize,
+    records: Vec<Snap>,
+    groups: Vec<usize>,
+    exhausted: bool,
+}
+
+impl SnapPass {
+    fn add(&mut self, snap: Snap, transform: &Transform, group: usize) {
+        self.count += 1;
+        if self.exhausted {
+            return;
+        }
+        if self.count > SNAP_LIMIT {
+            self.exhausted = true;
+            self.records = Vec::new();
+            self.groups = Vec::new();
+            return;
+        }
+        if !transform.rigid {
+            return;
+        }
+        let adjusted = !snap.valid();
+        let snap = if adjusted {
+            let Some(corrected) = correct_arc(snap) else {
+                return;
+            };
+            corrected
+        } else {
+            snap
+        };
+        let snap = snap.map(
+            |p| transform.point(p),
+            |v| unit(transform.vector(v)).unwrap_or_default(),
+        );
+        if snap.valid() {
+            if self.records.try_reserve(1).is_err() || self.groups.try_reserve(1).is_err() {
+                self.exhausted = true;
+                self.records = Vec::new();
+                self.groups = Vec::new();
+            } else {
+                self.records.push(snap);
+                self.groups.push(group);
+                self.adjusted += usize::from(adjusted);
+            }
+        }
+    }
+}
+
+// Some OSD writers round arc endpoints independently of their center and
+// radius. Only project a small discrepancy, never move the actual mesh.
+fn correct_arc(snap: Snap) -> Option<Snap> {
+    let Snap::Arc(center, normal, radius, a, b) = snap else {
+        return None;
+    };
+    if !radius.is_finite() || radius <= 0. || (norm(normal) - 1.).abs() > 1e-6 {
+        return None;
+    }
+    let n = unit(normal)?;
+    let mut limit = 0.003_f64.min(radius * 0.001);
+    if a != b {
+        limit = limit.min(norm(sub(a, b)) * 0.01);
+    }
+    let project = |p| {
+        let v = sub(p, center);
+        let height = dot(v, n);
+        let radial = unit(sub(v, n.map(|x| x * height)))?;
+        let projected = std::array::from_fn(|i| center[i] + radius * radial[i]);
+        (norm(sub(projected, p)) <= limit).then_some(projected)
+    };
+    let corrected = Snap::Arc(center, n, radius, project(a)?, project(b)?);
+    corrected.valid().then_some(corrected)
 }
 
 pub fn decode(data: &[u8]) -> Result<Model, String> {
@@ -50,6 +131,8 @@ pub fn decode(data: &[u8]) -> Result<Model, String> {
     let mut primitive: Option<Primitive> = None;
     let mut fill = true;
     let mut color = None;
+    let mut filled_snaps = SnapPass::default();
+    let mut outline_snaps = SnapPass::default();
     while !reader.remaining.is_empty() {
         match reader.byte()? {
             0 => {
@@ -92,9 +175,17 @@ pub fn decode(data: &[u8]) -> Result<Model, String> {
                     _ => return Err("Некорректный режим заливки OSD".into()),
                 };
             }
-            8 => reader.skip(48)?,
-            9 => reader.skip(72)?,
-            10 => reader.skip(104)?,
+            opcode @ 8..=10 => {
+                let snap = reader.snap(opcode)?;
+                if fill {
+                    if filled_snaps.count == 0 {
+                        outline_snaps = SnapPass::default();
+                    }
+                    filled_snaps.add(snap, &transform, mesh.model.groups.len());
+                } else if filled_snaps.count == 0 {
+                    outline_snaps.add(snap, &transform, 0);
+                }
+            }
             opcode => return Err(format!("Неизвестная команда OSD 0x{opcode:02X}")),
         }
     }
@@ -104,7 +195,19 @@ pub fn decode(data: &[u8]) -> Result<Model, String> {
     if mesh.model.triangles.is_empty() {
         return Err("В OSD нет треугольников с ненулевой площадью".into());
     }
-    Ok(mesh.finish())
+    let mut model = mesh.finish();
+    let snaps = if filled_snaps.count > 0 {
+        filled_snaps
+    } else {
+        outline_snaps
+    };
+    model.snaps_read = snaps.count;
+    if !snaps.exhausted {
+        model.arcs_adjusted = snaps.adjusted;
+    }
+    model.snaps = snaps.records;
+    model.snap_groups = snaps.groups;
+    Ok(model)
 }
 
 struct Reader<'a> {
@@ -132,14 +235,38 @@ impl Reader<'_> {
     }
 
     fn doubles<const N: usize>(&mut self) -> Result<[f64; N], String> {
+        let values = self.raw_doubles()?;
+        if values.iter().any(|value| !value.is_finite()) {
+            return Err("Заголовок OSD содержит неконечное число".into());
+        }
+        Ok(values)
+    }
+
+    fn raw_doubles<const N: usize>(&mut self) -> Result<[f64; N], String> {
         let mut values = [0.0; N];
         for value in &mut values {
             *value = f64::from_le_bytes(self.take()?);
-            if !value.is_finite() {
-                return Err("Заголовок OSD содержит неконечное число".into());
-            }
         }
         Ok(values)
+    }
+
+    fn snap(&mut self, opcode: u8) -> Result<Snap, String> {
+        Ok(match opcode {
+            8 => Snap::Point(self.raw_doubles()?, self.raw_doubles()?),
+            9 => Snap::Line(
+                self.raw_doubles()?,
+                self.raw_doubles()?,
+                self.raw_doubles()?,
+            ),
+            10 => Snap::Arc(
+                self.raw_doubles()?,
+                self.raw_doubles()?,
+                self.raw_doubles::<1>()?[0],
+                self.raw_doubles()?,
+                self.raw_doubles()?,
+            ),
+            _ => unreachable!("snap opcode"),
+        })
     }
 
     fn vector(&mut self) -> Result<[f32; 3], String> {
@@ -157,6 +284,7 @@ impl Reader<'_> {
 struct Transform {
     matrix: [f64; 16],
     mirrored: bool,
+    rigid: bool,
 }
 
 impl Transform {
@@ -170,21 +298,45 @@ impl Transform {
             std::array::from_fn(|row| normalize([matrix[row], matrix[row + 4], matrix[row + 8]]));
         let cross = cross_product(b, c);
         let determinant: f64 = a.into_iter().zip(cross).map(|(x, y)| x * y).sum();
+        let [a, b, c]: [V; 3] =
+            std::array::from_fn(|i| [matrix[4 * i], matrix[4 * i + 1], matrix[4 * i + 2]]);
+        // Some OSD writers store a rotation rounded to single precision.
+        const EPSILON: f64 = 1e-6;
+        let rigid = [a, b, c]
+            .into_iter()
+            .all(|v| (dot(v, v) - 1.0).abs() <= EPSILON)
+            && [
+                dot(a, b),
+                dot(a, c),
+                dot(b, c),
+                dot(cross_product(a, b), c) - 1.0,
+            ]
+            .into_iter()
+            .all(|v| v.abs() <= EPSILON);
         Ok(Self {
             matrix,
             mirrored: determinant < 0.0,
+            rigid,
         })
     }
 
     fn apply(&self, source: [f32; 3]) -> Result<[f64; 3], String> {
-        let [x, y, z] = source.map(f64::from);
-        let m = &self.matrix;
-        let position = std::array::from_fn(|i| m[i] * x + m[i + 4] * y + m[i + 8] * z + m[i + 12]);
+        let position = self.point(source.map(f64::from));
         if position.iter().all(|v| v.is_finite()) {
             Ok(position)
         } else {
             Err("Координата вершины OSD после преобразования выходит за допустимый диапазон".into())
         }
+    }
+
+    fn vector(&self, [x, y, z]: V) -> V {
+        let m = &self.matrix;
+        std::array::from_fn(|i| m[i] * x + m[i + 4] * y + m[i + 8] * z)
+    }
+
+    fn point(&self, point: V) -> V {
+        let vector = self.vector(point);
+        std::array::from_fn(|i| vector[i] + self.matrix[i + 12])
     }
 }
 
@@ -211,7 +363,7 @@ struct Primitive {
 impl Primitive {
     fn new(mode: i32, first_triangle: usize) -> Result<Self, String> {
         let mode = match mode {
-            3 => Mode::Lines,
+            2 | 3 => Mode::Lines, // GL_LINE_LOOP or GL_LINE_STRIP
             4 => Mode::Triangles,
             5 => Mode::Strip,
             6 => Mode::Fan,
@@ -484,6 +636,7 @@ mod tests {
         data.extend([5, 0]);
         vector(&mut data, 4, [0.0; 3]);
         primitive(&mut data, 3, &[A, B, C, D]);
+        primitive(&mut data, 2, &[A, B, D, C]);
         for (opcode, size) in [(8, 48), (9, 72), (10, 104)] {
             data.push(opcode);
             data.extend(std::iter::repeat_n(0xFF, size));
@@ -492,6 +645,80 @@ mod tests {
         assert_eq!(model.colors, 2);
         assert_eq!(model.color, Some([0, 128, 255]));
         assert_eq!(model.groups, [1, 3]);
+        assert_eq!(model.snaps_read, 3);
+        assert!(model.snaps.is_empty());
+    }
+
+    fn analytic(data: &mut Vec<u8>, opcode: u8, fields: &[f64]) {
+        data.push(opcode);
+        for field in fields {
+            data.extend(field.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn transforms_snaps_and_prefers_filled_records_without_outline_duplicates() {
+        let mut data = file();
+        for (index, value) in [(0, 0.), (1, 1.), (4, -1.), (5, 0.), (12, 10.)] {
+            set_matrix(&mut data, index, value);
+        }
+        primitive(&mut data, 4, &[A, B, C]);
+        let point = [1., 0., 0., 0., 1., 0.];
+        let line = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
+        let arc = [0., 0., 0., 0., 0., 1., 1., 1., 0., 0., 0., 1., 0.];
+        data.extend([5, 0]);
+        analytic(&mut data, 8, &point);
+        assert_eq!(decode(&data).unwrap().snaps_read, 1);
+        assert_eq!(decode(&data).unwrap().snaps.len(), 1);
+        data.extend([5, 1]);
+        analytic(&mut data, 8, &point);
+        analytic(&mut data, 9, &line);
+        analytic(&mut data, 10, &arc);
+        data.extend([5, 0]);
+        analytic(&mut data, 8, &point);
+        let model = decode(&data).unwrap();
+        assert_eq!(model.snaps_read, 3);
+        assert_eq!(
+            model.snaps,
+            [
+                Snap::Point([10., 1., 0.], [-1., 0., 0.]),
+                Snap::Line([10., 1., 0.], [9., 0., 0.], [0., 0., 1.]),
+                Snap::Arc([10., 0., 0.], [0., 0., 1.], 1., [10., 1., 0.], [9., 0., 0.]),
+            ]
+        );
+    }
+
+    #[test]
+    fn corrects_only_small_arc_rounding_errors() {
+        let arc = |r: f64, z: f64| Snap::Arc([0.; 3], [0., 0., 1.], 5., [r, 0., z], [0., 5., 0.]);
+        assert_eq!(correct_arc(arc(5.0001, 0.0002)), Some(arc(5., 0.)));
+        assert_eq!(correct_arc(arc(5.1, 0.)), None);
+        assert_eq!(correct_arc(arc(5., 0.01)), None);
+        assert_eq!(correct_arc(arc(f64::NAN, 0.)), None);
+        assert_eq!(correct_arc(arc(0., 0.)), None);
+    }
+
+    #[test]
+    fn unsupported_transforms_and_record_limit_keep_geometry() {
+        let mut data = file();
+        primitive(&mut data, 4, &[A, B, C]);
+        let point = [1., 0., 0., 0., 1., 0.];
+        analytic(&mut data, 8, &point);
+        for x in [-1., 2.] {
+            let mut transformed = data.clone();
+            set_matrix(&mut transformed, 0, x);
+            let model = decode(&transformed).unwrap();
+            assert_eq!(model.snaps_read, 1);
+            assert!(model.snaps.is_empty());
+            assert_eq!(model.triangles.len(), 1);
+        }
+        for _ in 0..SNAP_LIMIT {
+            analytic(&mut data, 8, &point);
+        }
+        let model = decode(&data).unwrap();
+        assert_eq!(model.snaps_read, SNAP_LIMIT + 1);
+        assert!(model.snaps.is_empty());
+        assert_eq!(model.triangles.len(), 1);
     }
 
     #[test]
