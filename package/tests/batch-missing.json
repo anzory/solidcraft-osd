@@ -1,0 +1,11 @@
+{
+  "entry": "batch",
+  "design": "block.json",
+  "params": {
+    "body": "Missing"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "Missing"
+  }
+}

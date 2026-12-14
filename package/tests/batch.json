@@ -1,0 +1,9 @@
+{
+  "entry": "batch",
+  "design": "block.json",
+  "expect": {
+    "reply": {
+      "format": "solidcraft-osd.batch"
+    }
+  }
+}

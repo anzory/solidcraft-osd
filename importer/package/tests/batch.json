@@ -1,0 +1,17 @@
+{
+  "entry": "batch",
+  "file": "pair.osdset",
+  "expect": {
+    "model": {
+      "body_count": 2
+    },
+    "reply": {
+      "loss_report": {
+        "details": {
+          "bodies": 2,
+          "solid": false
+        }
+      }
+    }
+  }
+}

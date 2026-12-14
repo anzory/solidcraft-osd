@@ -1,0 +1,6 @@
+{
+    "entry": "open",
+    "file": "one-hole.osd",
+    "params": {"repair": true},
+    "expect": {"reply": {"loss_report": {"details": {"solid": true}}}, "model":{"body_count":1,"total":{"volume_mm3":72000}}}
+}

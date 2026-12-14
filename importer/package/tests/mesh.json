@@ -1,0 +1,15 @@
+{
+  "entry": "open",
+  "file": "Bracket.osd",
+  "params": {
+    "solid": false
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 16560.70618
+      }
+    }
+  }
+}

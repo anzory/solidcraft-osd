@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SCCollection ID="">
+  <SCType ID="SolidCraft_OSD_TheCAM" Type="AbstractMachine" Caption="SolidCraft OSD - TheCAM" Enabled="True">
+    <Schema Caption="SolidCraft OSD - TheCAM">
+      <SCType ID="FloorNode" Type="TMachineNode" Caption="Floor" IsFloor="True">
+        <SCType ID="FloorCS" Type="TComplexTransformation3d" Caption="FloorCS">
+          <Translation>
+            <X DefaultValue="0" />
+            <Y DefaultValue="0" />
+            <Z DefaultValue="0" />
+          </Translation>
+          <Rotation>
+            <Convention DefaultValue="FixedXYZ" />
+            <R1 DefaultValue="0" />
+            <R2 DefaultValue="0" />
+            <R3 DefaultValue="0" />
+          </Rotation>
+        </SCType>
+      </SCType>
+      <ImageFile DefaultValue="Images\Bracket-TheCAM.osd" />
+      <VisualProperties Use3DModelColors="True">
+        <Visible DefaultValue="True" />
+      </VisualProperties>
+      <SCType ID="MechanismFamily" Type="String" Enabled="False" DefaultValue="CNCMachine" />
+      <SCType ID="MechanismType" Type="String" Enabled="False" DefaultValue="MillingMachine" />
+      <SCType ID="MechanismGuid" Type="String" Enabled="False" DefaultValue="f3626876-b8a0-4d17-b463-ccb009797c0a" />
+      <SCType ID="AxisZ" Type="TMachineAxis" Caption="Axis Z">
+        <Channel DefaultValue="1" />
+        <AxisType DefaultValue="Linear" />
+        <ParameterName DefaultValue="AxisZPos" />
+        <Direction>
+          <X DefaultValue="0" />
+          <Y DefaultValue="0" />
+          <Z DefaultValue="1" />
+        </Direction>
+        <Scale DefaultValue="1" />
+        <SCType ID="Tool" Type="TToolHolderNode" Caption="Tool">
+          <Matrix>
+            <SCType ID="T1" Type="TTranslateX" DefaultValue="13" />
+            <SCType ID="T2" Type="TTranslateY" DefaultValue="22" />
+            <SCType ID="T3" Type="TTranslateZ" DefaultValue="35" />
+          </Matrix>
+          <SupportedToolTypes>
+            <MillTool DefaultValue="True" />
+            <LatheCutter DefaultValue="False" />
+            <Cutter6D DefaultValue="False" />
+          </SupportedToolTypes>
+        </SCType>
+      </SCType>
+      <SCType ID="AxisY" Type="TMachineAxis" Caption="Axis Y">
+        <Channel DefaultValue="1" />
+        <AxisType DefaultValue="Linear" />
+        <ParameterName DefaultValue="AxisYPos" />
+        <Direction>
+          <X DefaultValue="0" />
+          <Y DefaultValue="-1" />
+          <Z DefaultValue="0" />
+        </Direction>
+        <Scale DefaultValue="1" />
+        <SCType ID="AxisX" Type="TMachineAxis" Caption="Axis X">
+          <Channel DefaultValue="1" />
+          <AxisType DefaultValue="Linear" />
+          <ParameterName DefaultValue="AxisXPos" />
+          <Direction>
+            <X DefaultValue="-1" />
+            <Y DefaultValue="0" />
+            <Z DefaultValue="0" />
+          </Direction>
+          <Scale DefaultValue="1" />
+          <SCType ID="WorkpieceWorkpieceWrapper" Type="TMachineNode" Caption="Workpiece Wrapper">
+            <Matrix>
+              <SCType ID="T1" Type="TTranslateX" DefaultValue="13" />
+              <SCType ID="T2" Type="TTranslateY" DefaultValue="22" />
+              <SCType ID="T3" Type="TTranslateZ" DefaultValue="15" />
+            </Matrix>
+            <SCType ID="Workpiece" Type="TWorkpieceHolderNode" Caption="Workpiece" />
+          </SCType>
+        </SCType>
+      </SCType>
+    </Schema>
+    <GUID DefaultValue="{83391178-08d7-4b50-9f45-38be298cb47a}" />
+    <Name DefaultValue="SolidCraft OSD - TheCAM" />
+    <Group DefaultValue="Milling" />
+    <ToolChangeMachineState DefaultValue="Z0 Y0 X0" />
+    <Developer DefaultValue="SolidCraft OSD test" />
+    <SCType ID="MachineMakerVersion" Type="String" Enabled="False" DefaultValue="19.0.0.36" />
+    <MachineStateParameters>
+      <SCType ID="AxisZPos" Type="TMachineStateParameter" Caption="Axis Z Position">
+        <Address DefaultValue="Z" />
+        <Min DefaultValue="-10" />
+        <Max DefaultValue="10" />
+        <DesignTimeValue DefaultValue="0" />
+        <InitialValue DefaultValue="0" />
+        <Group DefaultValue="LinearAxis" />
+        <Priority DefaultValue="2" />
+        <Order DefaultValue="4" />
+      </SCType>
+      <SCType ID="AxisYPos" Type="TMachineStateParameter" Caption="Axis Y Position">
+        <Address DefaultValue="Y" />
+        <Min DefaultValue="-10" />
+        <Max DefaultValue="10" />
+        <DesignTimeValue DefaultValue="0" />
+        <InitialValue DefaultValue="0" />
+        <Group DefaultValue="LinearAxis" />
+        <Priority DefaultValue="1" />
+        <Order DefaultValue="5" />
+      </SCType>
+      <SCType ID="AxisXPos" Type="TMachineStateParameter" Caption="Axis X Position">
+        <Address DefaultValue="X" />
+        <Min DefaultValue="-10" />
+        <Max DefaultValue="10" />
+        <DesignTimeValue DefaultValue="0" />
+        <InitialValue DefaultValue="0" />
+        <Group DefaultValue="LinearAxis" />
+        <Priority DefaultValue="0" />
+        <Order DefaultValue="6" />
+      </SCType>
+    </MachineStateParameters>
+  </SCType>
+</SCCollection>

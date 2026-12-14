@@ -1,0 +1,8 @@
+{
+  "entry": "open",
+  "file": "bad.osd",
+  "params": {},
+  "expect": {
+    "error": "invalid_input"
+  }
+}

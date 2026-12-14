@@ -1,0 +1,8 @@
+{
+  "entry": "write",
+  "design": "block.json",
+  "expect": {
+    "reply": {"format": "solidcraft-osd.write", "bytes": 1655},
+    "model": {"body_count": 1, "total": {"volume_mm3": 6000}}
+  }
+}

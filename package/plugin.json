@@ -1,0 +1,167 @@
+{
+  "id": "solidcraft-osd",
+  "name": "Экспорт OSD",
+  "version": "0.4.0",
+  "description": "Экспорт одиночных моделей и наборов OSD 2.00 с сохранением раздельных файлов.",
+  "capabilities": [
+    "formats@0.2"
+  ],
+  "runtime": {
+    "module": "solidcraft-osd.wasm",
+    "commands": [
+      "component.list",
+      "model.mesh"
+    ],
+    "entries": [
+      {
+        "name": "batch",
+        "kind": "exporter",
+        "extensions": [
+          "osdset"
+        ],
+        "label": "Набор OSD",
+        "input_schema": {
+          "type": "object",
+          "title": "Экспорт набора OSD",
+          "additionalProperties": false,
+          "properties": {
+            "component": {
+              "type": "string",
+              "title": "Компонент",
+              "description": "Точное имя компонента с дочерними узлами. Для набора сохраните расширение .osd в имени. Пустое поле включает и скрытые тела.",
+              "default": ""
+            },
+            "body": {
+              "type": "string",
+              "title": "Тело",
+              "description": "Имя тела. Если оставить поле пустым, учитываются все тела выбранного компонента.",
+              "default": ""
+            },
+            "local": {
+              "type": "boolean",
+              "title": "В локальных координатах узла",
+              "description": "Один экземпляр относительно начала выбранного компонента или владельца тела. Если выключено, сохраняются все размещения в координатах сборки.",
+              "default": false
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Допуск триангуляции, мм",
+              "minimum": 0.001,
+              "maximum": 1000,
+              "default": 0.05
+            },
+            "edge_angle": {
+              "type": "number",
+              "title": "Минимальный угол между гранями для показа ребра, °",
+              "minimum": 0,
+              "maximum": 180,
+              "default": 30
+            },
+            "color": {
+              "type": "string",
+              "title": "Цвет заливки #RRGGBB",
+              "description": "Один цвет для всех тел в файле.",
+              "default": "#B8BFC9"
+            },
+            "signature": {
+              "type": "string",
+              "title": "Подпись файла",
+              "enum": [
+                "SprutCAM",
+                "The CAM"
+              ],
+              "default": "SprutCAM"
+            }
+          },
+          "x-solidcraft-icon": "batch.svg",
+          "description": "Набор файлов в папку или ZIP. Тела и размещения сохраняются по отдельности. Компонент с именем *.osd сохраняется в исходный файл набора."
+        },
+        "output": "files"
+      },
+      {
+        "name": "write",
+        "kind": "exporter",
+        "extensions": [
+          "osd"
+        ],
+        "label": "Один OSD",
+        "input_schema": {
+          "type": "object",
+          "title": "Экспорт одного OSD",
+          "additionalProperties": false,
+          "properties": {
+            "component": {
+              "type": "string",
+              "title": "Компонент",
+              "description": "Точное имя компонента с дочерними узлами. Для набора сохраните расширение .osd в имени. Пустое поле включает и скрытые тела.",
+              "default": ""
+            },
+            "body": {
+              "type": "string",
+              "title": "Тело",
+              "description": "Имя тела. Если оставить поле пустым, учитываются все тела выбранного компонента.",
+              "default": ""
+            },
+            "local": {
+              "type": "boolean",
+              "title": "В локальных координатах узла",
+              "description": "Один экземпляр относительно начала выбранного компонента или владельца тела. Если выключено, сохраняются все размещения в координатах сборки.",
+              "default": false
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Допуск триангуляции, мм",
+              "minimum": 0.001,
+              "maximum": 1000,
+              "default": 0.05
+            },
+            "edge_angle": {
+              "type": "number",
+              "title": "Минимальный угол между гранями для показа ребра, °",
+              "minimum": 0,
+              "maximum": 180,
+              "default": 30
+            },
+            "color": {
+              "type": "string",
+              "title": "Цвет заливки #RRGGBB",
+              "description": "Один цвет для всех тел в файле.",
+              "default": "#B8BFC9"
+            },
+            "signature": {
+              "type": "string",
+              "title": "Подпись файла",
+              "enum": [
+                "SprutCAM",
+                "The CAM"
+              ],
+              "default": "SprutCAM"
+            },
+            "combine": {
+              "type": "boolean",
+              "title": "Объединить выбранные тела в один OSD",
+              "description": "Для нескольких файлов оставьте флажок снятым и выберите «Набор OSD».",
+              "default": false
+            }
+          },
+          "x-solidcraft-icon": "single.svg"
+        }
+      }
+    ],
+    "limits": {
+      "fuel": 80000000000,
+      "memory_mib": 128,
+      "deadline_ms": 30000
+    },
+    "ribbon_groups": [
+      {
+        "label": "Экспорт OSD",
+        "icon": "batch.svg",
+        "entries": [
+          "batch",
+          "write"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "entry": "open",
+  "file": "surface.osd",
+  "expect": {
+    "reply": {
+      "loss_report": {
+        "details": {
+          "solid": false,
+          "triangles": 1
+        }
+      }
+    }
+  }
+}

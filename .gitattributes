@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+*.osd binary
+*.osdset binary
+*.sc binary
+*.png binary
+*.zip binary
+*.wasm binary

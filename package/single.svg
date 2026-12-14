@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Экспорт одного OSD</title>
+  <path d="M5 27 L24 17 L43 27 L43 49 L24 59 L5 49 Z" fill="#b9ddf8" stroke="#34465b" stroke-width="3"/>
+  <path d="M24 37 L43 27 L43 49 L24 59 Z" fill="#236ead" stroke="#34465b" stroke-width="3"/>
+  <path d="M5 27 L24 17 L43 27 L24 37 Z" fill="#ffffff" stroke="#34465b" stroke-width="3"/>
+  <path d="M44 34 L54 34 L54 18 L62 18 L49 3 L36 18 L44 18 Z" fill="#c06f00" stroke="#ffffff" stroke-width="2"/>
+</svg>

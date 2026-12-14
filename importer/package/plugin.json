@@ -1,0 +1,137 @@
+{
+  "id": "solidcraft-osd-import",
+  "name": "Импорт OSD",
+  "description": "Импорт одиночных моделей и наборов OSD 2.00 с сохранением раздельных файлов.",
+  "version": "0.4.1",
+  "capabilities": [
+    "formats@0.2",
+    "evaluate@0.2"
+  ],
+  "runtime": {
+    "module": "osd-import.wasm",
+    "commands": [],
+    "entries": [
+      {
+        "name": "batch",
+        "kind": "importer",
+        "extensions": [
+          "zip",
+          "osdset"
+        ],
+        "input_schema": {
+          "type": "object",
+          "title": "Импорт набора OSD",
+          "additionalProperties": false,
+          "properties": {
+            "solid": {
+              "type": "boolean",
+              "title": "Преобразовать в твёрдое тело",
+              "description": "Включите для правки детали как твёрдого тела. Снимите флажок, чтобы оставить исходную сетку.",
+              "default": true
+            },
+            "repair": {
+              "type": "boolean",
+              "title": "Исправлять сетку при преобразовании",
+              "description": "Попробуйте, если из сетки не получается тело. Исправление может закрыть нужные отверстия.",
+              "default": false
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Допуск восстановления, мм",
+              "minimum": 0.001,
+              "maximum": 10,
+              "default": 0.05,
+              "description": "Чем меньше допуск, тем точнее поверхность должна повторять сетку. Для начала оставьте 0,05 мм."
+            },
+            "split": {
+              "type": "boolean",
+              "title": "Разделять замкнутые оболочки",
+              "description": "Если все группы треугольников замкнуты, каждую можно будет править как отдельное тело.",
+              "default": true
+            },
+            "folder": {
+              "type": "string",
+              "title": "Папка внутри ZIP",
+              "description": "Оставьте поле пустым для всех OSD. Если имена повторяются, укажите одну папку в архиве, например Images.",
+              "default": ""
+            },
+            "partition": {
+              "type": "boolean",
+              "title": "Делить крупные сетки для экспорта",
+              "description": "Позволяет снова выгрузить крупную сетку в один OSD. В SolidCraft она делится на части без упрощения.",
+              "default": true
+            }
+          },
+          "x-solidcraft-icon": "batch.svg",
+          "description": "Один ZIP с файлами OSD. Каждый файл становится отдельным компонентом сборки."
+        },
+        "label": "Набор OSD (ZIP)",
+        "file_first": true
+      },
+      {
+        "name": "open",
+        "kind": "importer",
+        "extensions": [
+          "osd"
+        ],
+        "input_schema": {
+          "type": "object",
+          "title": "Импорт одного OSD",
+          "additionalProperties": false,
+          "properties": {
+            "solid": {
+              "type": "boolean",
+              "title": "Преобразовать в твёрдое тело",
+              "description": "Включите для правки детали как твёрдого тела. Снимите флажок, чтобы оставить исходную сетку.",
+              "default": true
+            },
+            "repair": {
+              "type": "boolean",
+              "title": "Исправлять сетку при преобразовании",
+              "description": "Попробуйте, если из сетки не получается тело. Исправление может закрыть нужные отверстия.",
+              "default": false
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Допуск восстановления, мм",
+              "minimum": 0.001,
+              "maximum": 10,
+              "default": 0.05,
+              "description": "Чем меньше допуск, тем точнее поверхность должна повторять сетку. Для начала оставьте 0,05 мм."
+            },
+            "split": {
+              "type": "boolean",
+              "title": "Разделять замкнутые оболочки",
+              "description": "Если все группы треугольников замкнуты, каждую можно будет править как отдельное тело.",
+              "default": true
+            },
+            "partition": {
+              "type": "boolean",
+              "title": "Делить крупные сетки для экспорта",
+              "description": "Позволяет снова выгрузить крупную сетку в один OSD. В SolidCraft она делится на части без упрощения.",
+              "default": true
+            }
+          },
+          "x-solidcraft-icon": "single.svg"
+        },
+        "label": "Один OSD",
+        "file_first": true
+      }
+    ],
+    "limits": {
+      "fuel": 30000000000,
+      "memory_mib": 128,
+      "deadline_ms": 120000
+    },
+    "ribbon_groups": [
+      {
+        "label": "Импорт OSD",
+        "icon": "batch.svg",
+        "entries": [
+          "batch",
+          "open"
+        ]
+      }
+    ]
+  }
+}

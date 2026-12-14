@@ -1,0 +1,4 @@
+{
+  "entry": "write",
+  "expect": {"error": "invalid_input", "message": "нет тел"}
+}

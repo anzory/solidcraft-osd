@@ -1,0 +1,6 @@
+{
+  "entry": "write",
+  "design": "block.json",
+  "params": {"body": "Spare"},
+  "expect": {"error":"invalid_input", "message":"Spare"}
+}
